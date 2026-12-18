@@ -25,14 +25,14 @@ history = plugin.history
 
 A = "A lantern rises."
 REPEAT = " ".join([A] * 7)
-MODEL = "deepseek-v4-pro"
+MODEL = "example/unnamed"
 
 
 def ctx(n, model=MODEL, session="offline"):
     return dict(
         provider="custom",
         model=model,
-        base_url="https://api.deepseek.com/v1",
+        base_url="https://example.invalid/v1",
         api_mode="chat_completions",
         session_id=session,
         api_request_id=str(n),
@@ -105,7 +105,7 @@ class Contracts(unittest.TestCase):
         self.assertEqual(history.view("offline")["steps"], 1)
 
     def test_all_admitted_models_new_only_and_filter_both_aliases(self):
-        for model in ("deepseek-v4-pro", "deepseek-flash", "deepseek-v4-flash"):
+        for model in ("example/unnamed", "model-never-seen", "local-a", "模型甲"):
             q = request(echo(reply(0)), model)
             q["messages"].append(dict(role="user", content=REPEAT))
             original = deepcopy(q)
@@ -175,17 +175,138 @@ class Contracts(unittest.TestCase):
                 r["_runaway_repetition"] = True
             self.assertIs(middleware("fold")(request(), lambda _: r, **ctx(index)), r)
 
-    def test_off_route_or_missing_identity(self):
-        for fields in (
-            {"provider": "other"},
-            {"session_id": ""},
-            {"api_request_id": ""},
-            {"base_url": "https://api.deepseek.com.example.org/v1"},
-            {"api_mode": "responses"},
-        ):
+    def test_no_identity_or_no_chat_shape(self):
+        for q, fields in [
+            (request(), {"session_id": ""}),
+            (request(), {"api_request_id": ""}),
+            ({"input": []}, {}),
+            (dict(request(), previous_response_id="prev"), {}),
+            (dict(request(), extra_body={"messages": []}), {}),
+            (dict(request(), gateway_receipt_handoff={"version": 1}), {}),
+        ]:
             r = reply(3)
+            self.assertIs(middleware("fold")(q, lambda _: r, **{**ctx(1), **fields}), r)
+
+    def test_unseen_names_and_hosts(self):
+        for index, (model, provider, url) in enumerate(
+            [
+                ("unknown/model-9", "arbitrary", "https://demo.invalid/api"),
+                ("local-test", "custom", "http://localhost:9999/v1"),
+                ("new-name", "some-future-provider", ""),
+                ("中文模型", "new", "https://router.example.org/v1"),
+            ]
+        ):
+            q = request(model=model)
+            r = reply(index)
+            r["model"] = model
+            params = ctx(index, model)
+            params.update(provider=provider, base_url=url)
+            result = middleware("fold")(q, lambda _: r, **params)
+            self.assertEqual(result["choices"][0]["message"]["reasoning_content"], A)
+
+    def test_partial_json_is_passed_through(self):
+        for item in ("{", "[1,2]", "null"):
+            candidate = reply(3)
+            candidate["choices"][0]["message"]["tool_calls"][0]["function"][
+                "arguments"
+            ] = item
             self.assertIs(
-                middleware("fold")(request(), lambda _: r, **{**ctx(1), **fields}), r
+                middleware("fold")(request(), lambda _: candidate, **ctx(item)),
+                candidate,
+            )
+
+    def test_unknown_carriers_are_preserved(self):
+        for target in range(3):
+            r = reply(target)
+            m = r["choices"][0]["message"]
+            c = m["tool_calls"][0]
+            [m, c, c["function"]][target]["opaque_future_state"] = "do not change"
+            self.assertIs(middleware("fold")(request(), lambda _: r, **ctx(target)), r)
+
+    def test_mode_commands_are_session_scoped(self):
+        routes = {}
+        plugin.register(
+            SimpleNamespace(
+                register_middleware=routes.__setitem__,
+                register_command=lambda name, fn, **kw: routes.update({name: fn}),
+            )
+        )
+        cmd = routes["repguard"]
+        run = routes["llm_execution"]
+        self.assertIn("4 → 1", cmd("demo"))
+        self.assertIn("mode=observe", cmd("", session_id="one"))
+        self.assertIn("mode=fold", cmd("on", session_id="one"))
+        q = request()
+        r = reply(1)
+        self.assertIsNot(run(q, lambda _: r, **ctx(1, session="one")), r)
+        self.assertIs(run(q, lambda _: r, **ctx(2, session="two")), r)
+        self.assertIn("mode=off", cmd("off", session_id="one"))
+        self.assertIs(run(q, lambda _: r, **ctx(3, session="one")), r)
+        self.assertIn("mode=observe", cmd("reset", session_id="one"))
+        self.assertIn("mode=observe", cmd("observe", session_id="one"))
+        self.assertIn("Start a chat", cmd("on"))
+
+    def test_change_of_route_drops_session_fold(self):
+        guard = plugin.Guard()
+        guard.command("on", session_id="one")
+        r = reply(2)
+        q = request()
+        self.assertIsNot(guard.execute(q, lambda _: r, **ctx(1, session="one")), r)
+        new = ctx(2, session="one")
+        new["base_url"] = "https://another.example.org"
+        self.assertIs(guard.execute(q, lambda _: r, **new), r)
+        self.assertIn("mode=observe", guard.command("", session_id="one"))
+
+    def test_routing_buckets_do_not_share_history(self):
+        q = request()
+        key1 = history.begin(q, ctx(1))[0]
+        for change in (
+            dict(provider="other"),
+            dict(model="different"),
+            dict(api_mode="other"),
+            dict(base_url="https://another.example.org"),
+        ):
+            self.assertNotEqual(key1, history.begin(q, {**ctx(2), **change})[0])
+
+    def test_hermes_stream_assembly(self):
+        for flag in (False, True):
+            fn = SimpleNamespace(
+                name="probe", arguments="{}", args_repaired=flag, thought_signature=None
+            )
+            call = SimpleNamespace(
+                id="test-id", type="function", extra_content=None, function=fn
+            )
+            msg = SimpleNamespace(
+                role="assistant",
+                content=None,
+                tool_calls=[call],
+                reasoning_content=REPEAT,
+                refusal=None,
+            )
+            choice = SimpleNamespace(index=0, message=msg, finish_reason="tool_calls")
+            obj = SimpleNamespace(
+                id="stub",
+                model="novel",
+                usage=None,
+                provider="synthetic",
+                choices=[choice],
+            )
+            output = middleware("fold")(
+                request(), lambda _: obj, **ctx("try-" + str(flag))
+            )
+            self.assertEqual(
+                output.choices[0].message.reasoning_content, REPEAT if flag else A
+            )
+            self.assertIs(output.choices[0].message.tool_calls[0], call)
+            self.assertEqual(msg.reasoning_content, REPEAT)
+
+    def test_opaque_envelope_cannot_be_shortened(self):
+        for level in (0, 1):
+            obj = reply(2)
+            target = [obj, obj["choices"][0]][level]
+            target["custom_attestation"] = "structured"
+            self.assertIs(
+                middleware("fold")(request(), lambda _: obj, **ctx(level)), obj
             )
 
     def test_provider_exception_propagates_once(self):

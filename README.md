@@ -1,73 +1,78 @@
 # Hermes Repetition Guard
 
-**Keep the decision. Fold the echo.** · **保留判断，折叠重复。**
+**通用复读检测 · Model-independent repetition detection for Hermes Agent**
 
-[中文说明](README.zh-CN.md) · [How it works](DESIGN.md) · [设计与实验记录](DESIGN.zh-CN.md) · [Report a counterexample](CONTRIBUTING.md) · [MIT](LICENSE)
+[中文完整教程](README.zh-CN.md) · [设计与实验](DESIGN.zh-CN.md) · [Design notes](DESIGN.md) · [Contribute / 提交反例](CONTRIBUTING.md) · [MIT](LICENSE)
 
-### 中文简介
+模型完成了工具操作，却把“接下来该做什么”重复说了很多遍？这个插件在新思考进入历史前识别重复周期。默认只观察，按需开启折叠。**不按模型名、提供商、网址筛选**，无需额外密钥或模型。
 
-这是 [kang124](https://github.com/kang124) 发起的 Hermes Agent 社区插件。模型可能每步都拿到了新结果，下一步却又读到了自己反复说过的话。本项目尝试在新工具思考进入历史前识别完整的重复周期，保留首份和发生变化的证据。没有关键词黑名单，不额外调用模型。
+An agent can finish useful work while repeatedly announcing the same next step. This plugin detects repeated cycles in new tool reasoning. It starts in observation mode. **No model, vendor or server allowlist.** No extra model calls, training, API keys or inference hardware.
 
-**默认只观察。** 可选折叠适用于文档列出的 DeepSeek 接口。本地推理服务可使用独立检测器和接入示例。项目包含 61 个多语言合成案例。欢迎提交反例，尤其是那些看着像复读，却绝不能删的内容。[中文安装说明](README.zh-CN.md) · [设计历程与取舍](DESIGN.zh-CN.md)
+## 三步上手
 
-### English overview
-
-An experimental [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin for a specific kind of loop. An agent finishes a tool step and makes real progress, yet its reasoning repeats a sentence again and again. When the next request includes that reasoning, the model sees its own repetitions as examples.
-
-This project looks for a repeating **structure** in newly completed tool reasoning. It has no list of forbidden phrases. It adds no model calls, needs no GPU of its own, and never initiates a retry. The detector runs on the Python standard library.
-
-> **Default mode is `observe`.** It reports candidate character counts and returns the original response. The optional `fold` mode changes eligible reasoning before Hermes stores it. Read [compatibility](#compatibility) before enabling it. This is an independent community project by [kang124](https://github.com/kang124).
-
-## A 30-second experiment
-
-From a checkout of this repository, with Python 3.10 or newer, run the following offline.
-
-```bash
-python - <<'PY'
-from detector import reduce_history
-
-cycle = "Compare the drafts. Check the margins. "
-print(reduce_history([(cycle * 4).strip()])[0])
-print(reduce_history(["Recheck the draft. " * 4 + "The caption still overlaps."])[0])
-print(reduce_history(["Trial 1 measured 12 V. Trial 2 measured 11 V. Trial 3 measured 9 V."])[0])
-PY
-```
-
-Expected output
-
-```text
-Compare the drafts. Check the margins.
-Recheck the draft. The caption still overlaps.
-Trial 1 measured 12 V. Trial 2 measured 11 V. Trial 3 measured 9 V.
-```
-
-The example exercises the detector directly. The Hermes integration only examines eligible tool-call replies. It never applies this operation to your prompt, a tool result, a visible final answer or a previous chat.
-
-## Install
-
-Start with a disposable profile or test conversation. Review the code before enabling any third-party plugin. This repository is a plugin package at its root.
+1. **安装**　Hermes Desktop 打开 **Capabilities → Plugins → Install from Git**，填入 `kang124/hermes-repetition-guard`，选择后端插件，确认安装并启用。也可以用下面的终端命令，任选一种方法。
+2. **试一下**　任务结束后重新加载 Hermes，打开一个测试对话，发送 `/repguard demo`。看到 **4 → 1** 表示本地检测器已经工作。演示不调用模型。
+3. **查看和使用**　发送 `/repguard` 查看当前状态。先保持 `observe`。如果你使用的接口允许改写普通思考文本，可发送 `/repguard on` 给这个对话开启折叠。想关闭，发 `/repguard off`。
 
 ```bash
 hermes plugins install kang124/hermes-repetition-guard --enable
-hermes plugins list --user
 ```
 
-Restart the Hermes process that runs your conversation after ongoing work finishes. A gateway and a CLI can run under different profiles. Use the same profile to install and configure the plugin. Look for `hermes-repetition-guard registered mode=observe` at INFO level. No additional API key or reasoning-stream setting is needed.
+> 通用指按返回内容判断。加密、签名、严格要求原文回传或根本不返回思考的服务，无法靠这个插件安全改写。演示成功不等于当前服务允许折叠。请先看[适用范围](README.zh-CN.md#使用边界)。
 
-If the managed installer is unavailable, a manual Git checkout in your **active** Hermes home also works on compatible installations. Use one installation method.
+## Three steps to get started
 
-```bash
-mkdir -p "${HERMES_HOME:-$HOME/.hermes}/plugins"
-git clone https://github.com/kang124/hermes-repetition-guard.git \
-  "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-repetition-guard"
-hermes plugins enable hermes-repetition-guard
+1. **Install.** In Hermes Desktop open **Capabilities → Plugins → Install from Git**. Enter `kang124/hermes-repetition-guard`, select the backend plugin, review and enable it. Alternatively, run the terminal command above. Use one method.
+2. **Check.** Reload the process running the chat after active work finishes. In a test chat, send `/repguard demo`. You should see **4 → 1**. This checks the detector without calling a model.
+3. **Choose.** Send `/repguard` to check the mode. Stay in `observe` until you know your endpoint accepts changed reasoning. Send `/repguard on` to fold in this chat, or `/repguard off` to turn it off.
+
+For an already installed copy, use `hermes plugins update hermes-repetition-guard` and reload the relevant Hermes process. Check `hermes plugins list --user` for the installed version. See the [official plugin guide](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/plugins.md). This is an independent project by [kang124](https://github.com/kang124).
+
+## Commands / 对话命令
+
+| Command | English | 中文 |
+|---|---|---|
+| `/repguard` | Current mode and latest observation | 查看状态 |
+| `/repguard demo` | Try an invented cycle offline | 离线演示 |
+| `/repguard on` | Fold eligible new tool reasoning in this chat | 当前对话开启折叠 |
+| `/repguard observe` | Measure only, keep the original | 只观察，不改写 |
+| `/repguard off` | Stop processing in this chat | 当前对话关闭 |
+| `/repguard reset` | Restore the profile default | 恢复配置中的默认模式 |
+
+The command changes the chat's in-memory setting. A reload or eviction can drop that override. If the route changes while folding, the chat returns to observation. Review compatibility before switching it back on.
+
+`candidate_chars` is the number of characters proposed for removal in that reply. `confirmed` counts earlier tool batches confirmed by matching receipts. `skipped` is normal for plain answers and unsupported data. These are not token savings or a count of successful experiments.
+
+## What gets folded?
+
+```text
+Before
+Compare the drafts. Check the margins.
+Compare the drafts. Check the margins.
+Compare the drafts. Check the margins.
+
+After
+Compare the drafts. Check the margins.
 ```
 
-The installer and plugin interface are documented in [Hermes plugins](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/plugins.md). Registration and mode changes were tested with Hermes 1.0.6 using a clean local Git checkout and synthetic provider responses. A fresh package-manager bootstrap and live provider acceptance have not been verified.
+A numerical series such as `Trial 1 measured 12 V. Trial 2 measured 11 V. Trial 3 measured 9 V.` stays intact. The detector uses text structure. It can still mistake intentional repetition for a loop.
 
-## Choose a mode
+## Compatibility
 
-Merge the following into the existing `plugins` section of the active profile's `config.yaml`. Keep your other plugin entries and enablement settings.
+The algorithm is independent of model identity. The Hermes middleware needs a message list, session and request identity, a completed tool-call response, and unsigned plain-text reasoning in a supported envelope. It does not infer compatibility from a model's name. See the [wire contract](DESIGN.md#integration-and-explicit-exclusions).
+
+| Input | Behavior |
+|---|---|
+| Standard tool reply with eligible `reasoning_content` or `reasoning` | Observe, or fold when enabled |
+| Ordinary reply, user message, tool results or previously sent history | Leave unchanged |
+| Missing reasoning, signed or encrypted state, typed content or unsupported envelopes | Pass through |
+| Server with exact replay requirements | Keep observation mode. Host integrators can use [local_adapter.py](local_adapter.py) after receipt verification. |
+
+**Folding changes the bytes of new reasoning.** An endpoint may reject modified replay even when the field looks editable. Some services require the complete original reasoning. If unsure, use observation mode. Disabling cannot reconstruct text already folded. The plugin does not interrupt live generation, refund spent tokens, rewrite old chats or fix unrelated tool loops.
+
+## Persistent settings and removal
+
+For a menu, run `hermes plugins config hermes-repetition-guard` in a terminal. Alternatively merge this entry into the existing profile's `config.yaml` without replacing other plugin settings.
 
 ```yaml
 plugins:
@@ -77,48 +82,18 @@ plugins:
         mode: observe
 ```
 
-| Mode | What Hermes receives | What you can inspect |
-|---|---|---|
-| `observe` | The original response object | An INFO message with `candidate_chars` when the detector proposes a reduction |
-| `fold` | A copy with eligible repeated reasoning reduced | The number of characters removed from that reasoning field |
+Choose `observe`, `fold` or `"off"`. A profile-wide fold default affects new chats on compatible routes. Prefer a per-chat trial first. To disable the plugin for the profile, use `hermes plugins disable hermes-repetition-guard` and reload Hermes.
 
-Only choose `fold` if your provider permits the altered history and you accept possible loss of intentional repetition. Restart the active process after changing modes. To stop modifying future replies, switch back to `observe` or disable the plugin.
+## Reproduce and challenge the design
 
-```bash
-hermes plugins disable hermes-repetition-guard
-```
-
-Reload the process after disabling. Past folded text cannot be recovered by disabling this plugin. It never keeps a second raw transcript. Avoid stacking this with another plugin that edits the same reasoning fields.
-
-## Compatibility
-
-| Path | Scope |
-|---|---|
-| Hermes 1.0.6, direct DeepSeek Chat Completions | The bundled middleware recognizes `deepseek-v4-pro`, `deepseek-flash` and `deepseek-v4-flash`, providers `custom` or `deepseek`, and `https://api.deepseek.com` with optional `/v1`. Active session and request IDs are required. |
-| Other compatible local hosts | [local_adapter.py](local_adapter.py) is an explicit integration example. Your renderer must distinguish verified private steps from imported history and run after receipt verification. Installing the plugin does not patch a local inference server. |
-| Other providers, signed or opaque blocks, typed content, plain final answers, incomplete responses | Passed through. The standalone detector can be evaluated on synthetic input independently of provider support. |
-
-[DeepSeek's thinking-mode documentation](https://api-docs.deepseek.com/guides/thinking_mode/) requires full reasoning replay when using tools. Folding preserves the field but changes its bytes. The provider can reject or behave differently with such a replay. Start with observation. Never remove signatures or weaken a host's receipt checks to make this work.
-
-This plugin sees the completed response. It cannot undo tokens already generated, repair an earlier summary or rescue a call stuck in a live stream. Your existing stream guard remains important.
-
-## Reproduce the evaluation
+From a checkout, with Python 3.10+ and no external packages, run
 
 ```bash
 python -m unittest -v test_cases test_adapter
 ```
 
-The tests need no account, network or model. They include 61 synthetic detector cases across several writing systems, plus adapter checks. Of those 61 cases, 22 are intended to fold and 31 must remain intact. Eight carry ambiguous intent and are reported separately. [The evaluation notes](DESIGN.md#evaluation) explain why passing this suite does not establish a real-world error rate.
+[61 synthetic cases](test_cases.py) include 22 folding targets, 31 preservation targets and 8 ambiguous examples. The [adapter tests](test_adapter.py) exercise retries, isolation, unknown model names, commands, stale replies and immutable requests. We also tested installation from a local Git source and command dispatch on Hermes 1.0.6 with synthetic responses. We did not test every service or perform a live paid benchmark.
 
-## Where to read the code
+Read the [development story and algorithms](DESIGN.md), inspect [detector.py](detector.py), or [send a small counterexample](CONTRIBUTING.md). Please use invented examples. Never post private chats or private reasoning logs.
 
-- [detector.py](detector.py) splits protected and eligible ranges, finds exact cycles and tracks recovery.
-- [history.py](history.py) checks provider eligibility, correlates tool receipts and prevents duplicate credit.
-- [__init__.py](__init__.py) registers a single execution middleware with a single provider call.
-- [test_cases.py](test_cases.py) and [test_adapter.py](test_adapter.py) document the decision boundaries with executable examples.
-
-## Invitation
-
-The most useful contribution is a small case where we got the decision wrong. Show what must survive and what could safely disappear. Please use invented examples and read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue. Alternative designs, independent benchmarks and upstream reuse are welcome.
-
-Created by **kang124** with AI-assisted implementation and adversarial review. Distributed under the [MIT License](LICENSE).
+Created by **kang124** with AI-assisted implementation and adversarial review. [MIT License](LICENSE).

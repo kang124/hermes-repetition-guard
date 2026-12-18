@@ -2,7 +2,7 @@
 
 [Project](README.md) · [中文设计记录](DESIGN.zh-CN.md) · [Counterexamples](CONTRIBUTING.md)
 
-**Project origin and direction** — [kang124](https://github.com/kang124). Implementation, experiments and independent challenge cases were developed with AI assistance. This document describes the first public package, version 0.1.0.
+**Project origin and direction** — [kang124](https://github.com/kang124). Implementation, experiments and independent challenge cases were developed with AI assistance. This document describes the model-independent public release, version 0.2.0.
 
 ## 1. Start from the symptom
 
@@ -106,11 +106,11 @@ Per signature the detector remembers a quiet count, remaining observation steps 
 | Observation | An ambiguous double at expiry | Allow one extra observation for confirmation. |
 | Observation | Window expires without confirmation | Drop the entry. General detection still runs. |
 
-A four-step digest history helps corroborate repeated doubles. At most 64 active or observing signatures are kept per detector. These constants are engineering choices. They are not universal statistical thresholds. Low-frequency recurrence across independent reports is deliberately hard to trigger.
+A four-step digest history helps corroborate repeated doubles. At most 64 active or observing signatures are kept per detector. A separate in-memory menu of chat preferences is bounded to 96 sessions. The command /repguard reset restores the profile mode. It does not edit the transcript or erase prior observations. These constants are engineering choices. They are not universal statistical thresholds. Low-frequency recurrence across independent reports is deliberately hard to trigger.
 
 ### What counts as a step
 
-The gateway cache is partitioned by session ID and model ID, holds at most 96 entries and evicts idle partitions after 24 hours on a later access. It is not shared across processes. A reload starts fresh. It stores digests, counters, generation markers and bounded pending state. Hashes reduce exposure but are not an anonymity guarantee.
+The gateway cache is partitioned by session ID and a digest of routing metadata, holds at most 96 entries and evicts idle partitions after 24 hours on a later access. It is not shared across processes. A reload starts fresh. It stores digests, counters, generation markers and bounded pending state. Hashes reduce exposure but are not an anonymity guarantee.
 
 One completed assistant batch, including parallel calls, is one candidate step. A distinct subsequent request must contain the corresponding assistant tool IDs, function names, argument digests, the reasoning actually returned and a complete contiguous set of tool results. Parallel results may arrive in a different order. A receipt proves presence, not tool success. Changed arguments, dropped fields or re-keyed tool IDs can conservatively lose an observation.
 
@@ -118,9 +118,16 @@ Only one pending batch is held for a partition. An unrelated next request discar
 
 ## 5. Integration and explicit exclusions
 
-The direct DeepSeek adapter checks the provider, endpoint, model, API mode and identifiers. It requires one completed tool-call choice. Only matching unsigned string fields are candidates. Signed, structured, ambiguous or incomplete data is passed through. One assistant row mirrored in two fields is counted once.
+Version 0.2.0 removed the initial model and endpoint allowlists. A model name is an unreliable proxy for a wire contract. A local server can implement the same envelope as a hosted one. A provider can change payloads between versions. We use routing metadata only to keep observations and per-chat settings separate.
 
-The [DeepSeek contract](https://api-docs.deepseek.com/guides/thinking_mode/) calls for complete replay in tool conversations. A shortened field is different from the provider's original bytes. Observe mode lets you evaluate the detector without changing this contract. Fold mode is experimental and can affect downstream validation, cache behavior, decisions and reconstruction. Do not use it if verbatim retention is required.
+The following conditions describe the adapter boundary.
+
+1. Hermes supplies a session ID, an API request ID and a request with a messages list. Native item streams and explicit receipt handoffs are excluded.
+2. The provider returns one completed tool-call choice. Its assistant message carries a distinct, unsigned reasoning string in reasoning_content or reasoning. If both fields are present they must agree. A mirrored field is counted once.
+3. All tool calls have distinct string IDs, names and arguments encoded as JSON objects in strings. Where Hermes includes a repair flag, only absent, null or false is acceptable. Unknown populated fields on the envelope, choice, message, function or tool are preserved by declining the change.
+4. The default is observation. Users may opt in per chat with /repguard on. A route change while folding restores observation. /repguard demo runs a local example and cannot certify the active provider.
+
+A supported shape does not guarantee that a server permits editing. Some [tool-replay contracts](https://api-docs.deepseek.com/guides/thinking_mode/) require complete reasoning history. Use observation mode when that is the case or when unsure. Folding may affect downstream validation, prompt caching and reconstruction. It must not be used to change signed or encrypted state. A provider does not have to expose readable reasoning at all.
 
 For a local renderer, [local_adapter.py](local_adapter.py) illustrates a different boundary. First verify canonical events and tool receipts. Supply only eligible private steps in generation order. Retain the untouched source and derive a detached model view. Counting, preview and generation must use the same view. Recompute from originals after an append. Do not feed an already folded view back as new evidence. Do not treat imported history as fresh. Replaying a long workflow costs CPU proportional to its accumulated input. This example does not install or replace a host service.
 

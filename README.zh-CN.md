@@ -1,99 +1,112 @@
-# Hermes Repetition Guard
+# Hermes Repetition Guard · 通用复读检测插件
 
-**让下一步读到前面的发现，少读几遍重复的自我催促。**
+[English / 双语首页](README.md) · [设计历程与算法](DESIGN.zh-CN.md) · [英文技术说明](DESIGN.md) · [参与改进](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
 
-[English](README.md) · [设计历程、算法与反例](DESIGN.zh-CN.md) · [英文技术说明](DESIGN.md) · [参与改进](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+模型有时候能一步一步完成任务，却在每次调用工具之前反复说同一句话。这个插件识别新工具思考中重复出现的完整片段，让用户先观察，再决定是否折叠。它不需要额外密钥、显卡或模型调用。
 
-这是 [kang124](https://github.com/kang124) 发起的独立社区项目。最初的问题发生在一段很长的工程对话里。模型每隔一会儿都能调用工具、取得新结果，可在两次行动之间，它会把同一句话重复很多遍。工具明明在推进，思考却越来越像前一次的翻版。
+**没有模型名、服务商或服务器地址白名单。** 能否处理取决于 Hermes 实际收到的数据。换模型不用改插件代码。没有可读思考、内容带签名或服务端要求原样回传时，请看下方的使用边界。
 
-我希望在重复开始累积时就能识别它，同时保住真正的发现。插件观察新工具回复中的无签名思考文本，识别完整的重复周期。无需编写关键词黑名单，无需额外模型、显卡或 API 请求。
+## 第一步，安装
 
-> **初次安装默认只观察。** `observe` 模式保持原回复不变。开启 `fold` 后，符合条件的新思考会在写入 Hermes 历史前折叠，原始冗余文本不会另存。建议先用测试会话评估。
+选择最方便的一种方式即可。
 
-## 先用一个例子试试
+### 桌面版
 
-下载仓库后，在仓库目录用 Python 3.10 或更新版本运行，无需登录或联网。
-
-```python
-from detector import reduce_history
-
-print(reduce_history(["再想一步。再核对。" * 4])[0])
-print(reduce_history(["再核对一下。" * 5 + "第三页的标题还没改。"])[0])
-print(reduce_history(["第一次测量 12 V。第二次测量 11 V。第三次测量 9 V。"])[0])
-```
-
-输出应为
+1. 打开 Hermes Desktop，依次进入 **Capabilities（能力）→ Plugins（插件）→ Install from Git（从 Git 安装）**。
+2. 粘贴下面这一行。
 
 ```text
-再想一步。再核对。
-再核对一下。第三页的标题还没改。
-第一次测量 12 V。第二次测量 11 V。第三次测量 9 V。
+kang124/hermes-repetition-guard
 ```
 
-同一个动词反复出现，并不足以说明有问题。最后一个例子里三次测量都必须保留。
+3. 选择后端插件，核对来源后确认安装、启用。等正在进行的任务结束，重新加载正在用的 Hermes 进程。不同版本的菜单位置可能不同。
 
-## 安装
+### 终端版
 
-请先看一遍代码，使用你实际运行 Hermes 的配置环境。安装前建议等当前任务完成。
+在你运行 Hermes 的环境中执行一次。
 
 ```bash
 hermes plugins install kang124/hermes-repetition-guard --enable
-hermes plugins list --user
 ```
 
-重新加载你在用的 Hermes 进程。日志中出现 `hermes-repetition-guard registered mode=observe` 就表示已在观察模式注册。插件使用 `llm_execution` 中间件，不需要另开流式思考权限，也不需要额外密钥。
-
-如果托管安装器尚未准备好，可选用下面的 Git 方式。两种方式任选其一，目录使用当前配置环境的 Hermes 主目录。
+已经安装过旧版，可以更新。
 
 ```bash
-mkdir -p "${HERMES_HOME:-$HOME/.hermes}/plugins"
-git clone https://github.com/kang124/hermes-repetition-guard.git \
-  "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-repetition-guard"
-hermes plugins enable hermes-repetition-guard
+hermes plugins update hermes-repetition-guard
 ```
 
-在隔离的 Hermes 1.0.6 环境中，已验证干净 Git 副本的注册、启用、两种模式和停用。托管安装器可能还需下载自己的运行时。详见 [Hermes 插件说明](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/plugins.md)。
+## 第二步，试一下
 
-## 什么时候开启折叠
+进入一个测试对话，直接发送一条命令。
 
-先观察 INFO 日志。发现可折叠片段时，`candidate_chars` 表示当前步骤预计能减少的字符数。观察模式不会改变回复。确认场景适合、提供商允许修改相关文本后，把下面的配置合并到当前 `config.yaml` 已有的 `plugins` 部分，保留其他设置。
+```text
+/repguard demo
+```
+
+看到 **4 → 1**，说明插件和检测器在运行。它在本地用虚构句子演示，不发送聊天内容，也不调用模型。演示不会证明当前推理服务允许改写思考。
+
+## 第三步，查看状态和开启
+
+发送 `/repguard`。默认显示 `mode=observe`，只观察，不改变模型输出。
+
+如果你使用的推理服务允许折叠普通思考文本，想在当前对话试用，单独发送下面这一条。
+
+```text
+/repguard on
+```
+
+随时可以在对话里切换，不用手改配置文件。
+
+| 命令 | 功能 |
+|---|---|
+| `/repguard` | 看当前模式和最近一次判定 |
+| `/repguard demo` | 离线演示四次重复折成一次 |
+| `/repguard on` | 开启折叠，状态显示 `mode=fold` |
+| `/repguard observe` | 恢复只观察 |
+| `/repguard off` | 在当前对话关闭处理 |
+| `/repguard reset` | 恢复配置环境的默认模式 |
+
+这些命令作用于当前进程中的当前会话。重启、切换会话或状态被淘汰后可能恢复默认值。已开启折叠的会话检测到路由变化时会退回只观察，请先确认新接口允许折叠。
+
+## 怎么知道它有没有工作？
+
+| 看到的状态 | 含义 |
+|---|---|
+| `waiting` | 已加载，等待新的工具步骤 |
+| `skipped` | 普通答复、不可读、受保护或不符合条件的回复，原样通过 |
+| `candidate_chars=0` | 这次可以分析，但没找到足够证据 |
+| `candidate_chars=120` | 这次检测到 120 个可折叠字符。观察模式只计数，折叠模式会处理 |
+| `confirmed=3` | 有三批先前工具步骤得到了匹配回执，不代表三次实验都成功 |
+
+如果命令没有出现，先执行 `hermes plugins list --user`，确认已启用、版本在 0.2.0 或以上，且安装到了正在聊天的那个配置环境。等任务结束后重新加载。仅有普通聊天时看不到折叠是正常现象。若状态一直显示跳过，可查[接口边界和反例](DESIGN.zh-CN.md)。
+
+## 使用边界
+
+- 本地和在线模型共用同一套检测逻辑。接入层需要可识别的会话和请求、消息列表、完整的工具调用回复，以及 `reasoning_content` 或 `reasoning` 中单独提供的无签名文本。可以用未见过的模型名和自定义服务地址。
+- 不重写旧对话，不碰用户文字、可见答案、工具参数和回执。签名、密文、嵌在正文里的思考、没有可编辑字段的协议以及不明的扩展结构会保守跳过。它不会自动改写其他推理服务器。
+- 如果服务端校验完整原始思考，即使字段可见也不要开启折叠。使用 `observe` 即可。宿主开发者可参考 [local_adapter.py](local_adapter.py)，在回执核验之后仅整理模型输入副本。
+- 折叠会改变新思考文本，关闭插件无法找回先前已折叠的文字。请先试用，避免和另一个改写同一字段的插件叠加。它不终止正在进行的生成，也不能退回已经消耗的费用。
+
+## 想长期使用同一个模式？
+
+在终端执行 `hermes plugins config hermes-repetition-guard`，从菜单选择 `observe`、`fold` 或 `off`。如果你使用多种服务，建议保留观察为默认值，按会话开启。选择全局折叠会影响新会话。
+
+需要手工配置时，可将这段合并到当前 `config.yaml` 的现有 `plugins` 中，保留其他条目。
 
 ```yaml
 plugins:
   entries:
     hermes-repetition-guard:
       settings:
-        mode: fold
+        mode: observe
 ```
 
-重新加载 Hermes。想恢复只观察时，把 `fold` 改回 `observe`。也可以停用后重新加载。
+彻底停用插件可执行 `hermes plugins disable hermes-repetition-guard`，然后重新加载 Hermes。
 
-```bash
-hermes plugins disable hermes-repetition-guard
-```
+## 一起改进
 
-关闭只影响未来的回复，不会还原已经折叠过的文字。不要叠加多个会修改同一思考字段的插件。
+在代码目录运行 `python -m unittest -v test_cases test_adapter` 即可离线跑测试。61 个合成案例中，22 个应折叠、31 个应保留，8 个仅凭文字难以判断，单独报告。
 
-## 使用边界
+欢迎提交[反例](https://github.com/kang124/hermes-repetition-guard/issues)。请使用虚构内容，切勿公开私人思考、用户对话、账号凭据或客户数据。
 
-| 场景 | 当前行为 |
-|---|---|
-| DeepSeek 官方 Chat Completions | 识别 `deepseek-v4-pro`、`deepseek-flash`、`deepseek-v4-flash`。提供商为 `deepseek` 或 `custom`，地址为 `https://api.deepseek.com` 或其 `/v1` 路径。需要有效会话和请求身份。 |
-| 本地推理服务 | 提供 [独立接入示例](local_adapter.py)。需要服务端在验证原始工具回执后整理模型输入副本。安装这个插件不会自动改动本地推理服务。 |
-| 签名、密文、其他未适配协议、普通最终回答、未完成输出 | 原样通过。不要为了启用插件而绕开供应商的签名和回执校验。 |
-
-[DeepSeek 官方文档](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)要求工具场景完整回传思考。折叠会保留字段，但改变部分文本，供应商可能拒收或表现不同。真实服务端兼容性需要自行验证。
-
-插件等本次回复生成完才处理。已经生成的费用不会退回，当前正在流式输出的重复仍可能显示，旧历史和旧摘要也不会被追溯修改。
-
-## 验证与参与
-
-```bash
-python -m unittest -v test_cases test_adapter
-```
-
-61 个合成案例中，22 个应折叠、31 个应保留，8 个仅靠文字难以判定，单独报告。另有接口、重试、并行工具和会话状态测试。全部可以离线运行。
-
-这套方法仍可能误伤有意重复的事实，也可能漏掉换了说法的循环。欢迎在 [Issues](https://github.com/kang124/hermes-repetition-guard/issues) 提交能推翻当前判断的最小合成例子。请勿上传真实思考全文、隐私对话、工具回执或密钥。
-
-由 **kang124** 发起，使用 AI 辅助实现和对抗审查。采用 [MIT 许可](LICENSE)，欢迎独立改进、复用或向 Hermes 上游提出更好的实现。
+项目由 [kang124](https://github.com/kang124) 发起，使用 AI 辅助实现和对抗审查。遵循 [MIT 许可](LICENSE)，欢迎复用、改进和上游集成。

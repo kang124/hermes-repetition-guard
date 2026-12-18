@@ -1,4 +1,4 @@
-"""DeepSeek Chat Completions adapter for the forward-only repetition detector."""
+"""Shape-based adapter for new, unsigned reasoning on completed tool calls."""
 
 from __future__ import annotations
 import copy
@@ -11,44 +11,30 @@ from types import SimpleNamespace
 
 from .detector import _HistoryBursts
 
-_ENDPOINTS = {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
-_MODELS = frozenset({"deepseek-v4-pro", "deepseek-flash", "deepseek-v4-flash"})
-_SEALED = (
-    "reasoning_details",
-    "thought_signature",
-    "signature",
-    "encrypted_content",
-    "extra_content",
-    "anthropic_content_blocks",
-    "bedrock_content_blocks",
-    "codex_reasoning_items",
-    "codex_message_items",
-    "redacted_thinking",
-    "provider_data",
-    "thinking_blocks",
-    "thoughtSignature",
-    "reasoning_signature",
-    "encrypted_reasoning",
-)
 _FIELDS = ("reasoning_content", "reasoning")
 
 
 def applicable(request, context):
-    url = context.get("base_url")
-    if not (
-        isinstance(request, dict)
-        and isinstance(request.get("model"), str)
-        and request["model"] == context.get("model") in _MODELS
-        and context.get("api_mode") == "chat_completions"
-        and context.get("provider") in ("custom", "deepseek")
-        and isinstance(url, str)
-        and url.rstrip("/").lower() in _ENDPOINTS
-        and isinstance(request.get("messages"), list)
+    """Gate on the payload, not a catalogue of model names or hosts."""
+    if not (isinstance(request, dict) and isinstance(request.get("messages"), list)):
+        return False
+    if any(
+        request.get(k) is not None
+        for k in ("input", "previous_response_id", "gateway_receipt_handoff", "receipt")
     ):
         return False
     extra = request.get("extra_body")
     return not extra or (
-        isinstance(extra, dict) and not {"messages", "model"} & extra.keys()
+        isinstance(extra, dict)
+        and not {
+            "messages",
+            "model",
+            "input",
+            "previous_response_id",
+            "gateway_receipt_handoff",
+            "receipt",
+        }
+        & extra.keys()
     )
 
 
@@ -60,13 +46,33 @@ def _get(obj, key):
     return extra.get(key) if value is None and isinstance(extra, dict) else value
 
 
+def _plain_shape(obj, permitted):
+    """A new SDK sidecar could carry a signed transcript. Preserve it."""
+    if isinstance(obj, dict):
+        data = obj
+    elif isinstance(obj, SimpleNamespace):
+        data = vars(obj)
+    elif callable(getattr(obj, "model_dump", None)):
+        data = obj.model_dump(exclude_none=True)
+    else:
+        return False
+    return isinstance(data, dict) and all(
+        k in permitted or v is None for k, v in data.items()
+    )
+
+
 def _sealed(row):
-    if any(_get(row, k) is not None for k in _SEALED):
+    if not _plain_shape(row, {"role", "content", "tool_calls", *_FIELDS}):
         return True
     for call in _get(row, "tool_calls") or ():
-        for part in (call, _get(call, "function")):
-            if any(_get(part, key) is not None for key in _SEALED):
-                return True
+        if not _plain_shape(call, {"id", "type", "function", "index"}):
+            return True
+        fn = _get(call, "function")
+        repaired = _get(fn, "args_repaired")
+        if repaired is not None and repaired is not False:
+            return True
+        if not _plain_shape(fn, {"name", "arguments", "args_repaired"}):
+            return True
     return False
 
 
@@ -120,6 +126,13 @@ def _batch(row):
             or not name
             or not isinstance(args, str)
         ):
+            return None
+        # A non-streamed SDK reply can arrive before host argument repair.
+        # Do not guess at the resulting batch or change its reasoning.
+        try:
+            if not isinstance(json.loads(args), dict):
+                return None
+        except (ValueError, RecursionError):
             return None
         ids.add(ident)
         batch.append((ident, name, _digest(args)))
@@ -177,6 +190,18 @@ def _confirmed(messages, stored):
     return found
 
 
+def session_key(session_id):
+    return _digest(session_id)
+
+
+def route_key(request, context):
+    # Routing information partitions state only. It never grants write access.
+    return _digest(
+        [context.get(k) for k in ("api_mode", "provider", "base_url", "model")]
+        + [request.get("model")]
+    )
+
+
 def begin(request, context):
     if not applicable(request, context):
         return None
@@ -188,7 +213,7 @@ def begin(request, context):
         or not uid
     ):
         return None
-    key, rid = _digest((session, context["model"])), _digest(uid)
+    key, rid = (session_key(session), route_key(request, context)), _digest(uid)
     with _lock:
         now = time.monotonic()
         while _windows and now - next(iter(_windows.values())).when > _TTL:
@@ -253,6 +278,21 @@ def incoming(request, response, ticket, *, observe_only=False):
         return response, 0
     choice = choices[0]
     row = _get(choice, "message")
+    if not _plain_shape(
+        response,
+        {
+            "choices",
+            "id",
+            "model",
+            "object",
+            "created",
+            "provider",
+            "usage",
+            "system_fingerprint",
+            "service_tier",
+        },
+    ) or not _plain_shape(choice, {"message", "index", "logprobs", "finish_reason"}):
+        return response, 0
     if _get(row, "refusal") or not isinstance(_get(row, "content"), (str, type(None))):
         return response, 0
     batch = _batch(row)
@@ -276,6 +316,8 @@ def incoming(request, response, ticket, *, observe_only=False):
     projected = response
     if original != text and not observe_only:
         changed = _replace(row, **dict.fromkeys(fields, text))
+        if _text_fields(changed) != dict.fromkeys(fields, text):
+            return response, 0
         projected = _replace(response, choices=[_replace(choice, message=changed)])
     # Confirm the representation the caller actually received.
     stamp = (
@@ -299,11 +341,24 @@ def incoming(request, response, ticket, *, observe_only=False):
     return projected, len(original) - len(text)
 
 
-def view(session_id, model="deepseek-v4-pro"):
+def view(session_id):
+    """Small diagnostic snapshot for tests. Never include payloads or identifiers."""
     with _lock:
-        state = _windows.get(_digest((session_id, model)))
+        sid = session_key(session_id)
+        state = next((v for k, v in reversed(_windows.items()) if k[0] == sid), None)
         return dict(
             steps=state.scan.steps if state else 0,
             states=tuple(state.scan.states.values()) if state else (),
             pending=bool(state and state.pending),
+        )
+
+
+def has_pending(ticket):
+    key, state, rid, _, generation = ticket
+    with _lock:
+        return bool(
+            _windows.get(key) is state
+            and state.generation == generation
+            and state.pending
+            and state.pending[0] == rid
         )
