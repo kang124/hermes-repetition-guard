@@ -1,0 +1,10 @@
+name: hermes-repetition-guard
+version: "0.1.0"
+description: "Detect repeated prose in new tool reasoning. Observe by default, opt in to folding on supported DeepSeek routes."
+kind: backend
+requires_hermes: ">=1.0.6"
+config_schema:
+  mode:
+    type: str
+    default: observe
+    description: "observe preserves the reply and logs candidate character counts. fold returns a copy with eligible duplicate prose removed."
