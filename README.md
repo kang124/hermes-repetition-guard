@@ -1,8 +1,16 @@
 # Hermes Repetition Guard
 
-**Keep the decision. Fold the echo.**
+**Keep the decision. Fold the echo.** · **保留判断，折叠重复。**
 
 [中文说明](README.zh-CN.md) · [How it works](DESIGN.md) · [设计与实验记录](DESIGN.zh-CN.md) · [Report a counterexample](CONTRIBUTING.md) · [MIT](LICENSE)
+
+### 中文简介
+
+这是 [kang124](https://github.com/kang124) 发起的 Hermes Agent 社区插件。模型可能每步都拿到了新结果，下一步却又读到了自己反复说过的话。本项目尝试在新工具思考进入历史前识别完整的重复周期，保留首份和发生变化的证据。没有关键词黑名单，不额外调用模型。
+
+**默认只观察。** 可选折叠适用于文档列出的 DeepSeek 接口。本地推理服务可使用独立检测器和接入示例。项目包含 61 个多语言合成案例。欢迎提交反例，尤其是那些看着像复读，却绝不能删的内容。[中文安装说明](README.zh-CN.md) · [设计历程与取舍](DESIGN.zh-CN.md)
+
+### English overview
 
 An experimental [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin for a specific kind of loop. An agent finishes a tool step and makes real progress, yet its reasoning repeats a sentence again and again. When the next request includes that reasoning, the model sees its own repetitions as examples.
 
